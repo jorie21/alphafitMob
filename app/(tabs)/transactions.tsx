@@ -1,0 +1,274 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  FlatList,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import Header from "../../components/common/Header";
+import Badge from "../../components/ui/Badge";
+import Button from "../../components/ui/Button";
+import Card from "../../components/ui/Card";
+import { COLORS } from "../../constants/colors";
+import { Download } from "../../constants/icons";
+import { supabase } from "../../lib/supabaseClient";
+import { peso } from "../../lib/utils";
+
+type Tx = {
+  id: string;
+  fullname: string | null;
+  source: string | null;
+  plan_title?: string | null;
+  price?: number | null;
+  walkin_payment?: number | null;
+  status: string;
+  inserted_at: string;
+};
+
+export default function Transactions() {
+  const [transactions, setTransactions] = useState<Tx[]>([]);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<"ALL" | "Completed" | "Pending">("ALL");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchTransactions();
+  }, []);
+
+  /** ✅ Fetch from Supabase */
+  const fetchTransactions = async () => {
+    try {
+      setLoading(true);
+      console.log("📦 Fetching transactions from Supabase...");
+
+      // Only fetch active + pending (exclude failed)
+      const { data, error } = await supabase
+        .from("overalllogs")
+        .select("*")
+        .in("status", ["active", "pending"])
+        .order("inserted_at", { ascending: false });
+
+      if (error) throw error;
+      console.log(`✅ ${data?.length || 0} transactions fetched.`);
+      if (data && data.length > 0) console.log("🧾 Sample:", data[0]);
+
+      setTransactions(data || []);
+    } catch (err) {
+      console.error("❌ Error fetching transactions:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** 🔍 Filter + Search logic */
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (transactions as Tx[])
+      .filter((tx) => {
+        if (status === "ALL") return true;
+        if (status === "Completed") return tx.status === "active";
+        if (status === "Pending") return tx.status === "pending";
+        return false;
+      })
+      .filter((tx) =>
+        q.length === 0
+          ? true
+          : tx.fullname?.toLowerCase().includes(q) ||
+            tx.source?.toLowerCase().includes(q) ||
+            tx.plan_title?.toLowerCase().includes(q) ||
+            tx.inserted_at.toLowerCase().includes(q)
+      );
+  }, [query, status, transactions]);
+
+  return (
+    <View style={s.page}>
+      <Header />
+
+      {/* Controls */}
+      <View style={s.controls}>
+        <View style={s.searchWrap}>
+          <TextInput
+            placeholder="Search by name, plan, or date"
+            placeholderTextColor={COLORS.muted}
+            value={query}
+            onChangeText={setQuery}
+            style={s.search}
+          />
+        </View>
+
+        <View style={s.filters}>
+          <Chip label="All" active={status === "ALL"} onPress={() => setStatus("ALL")} />
+          <Chip
+            label="Completed"
+            active={status === "Completed"}
+            onPress={() => setStatus("Completed")}
+          />
+          <Chip
+            label="Pending"
+            active={status === "Pending"}
+            onPress={() => setStatus("Pending")}
+          />
+        </View>
+
+        <View style={s.actionsRow}>
+          <Button title="Export CSV" variant="outline" />
+          <View style={{ width: 8 }} />
+          <TouchableOpacity style={s.iconBtn} activeOpacity={0.9} onPress={fetchTransactions}>
+            <Download size={18} color={COLORS.text} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* List */}
+      <FlatList
+        data={filtered}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ padding: 16, paddingTop: 0 }}
+        ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+        renderItem={({ item }) => <TxRow item={item} />}
+        ListEmptyComponent={
+          <View style={s.empty}>
+            <Text style={s.emptyTxt}>
+              {loading ? "Loading transactions..." : "No transactions found."}
+            </Text>
+          </View>
+        }
+      />
+    </View>
+  );
+}
+
+/** 🧾 Transaction Card Row */
+function TxRow({ item }: { item: Tx }) {
+  const statusLabel =
+    item.status === "active"
+      ? "Completed"
+      : item.status === "pending"
+      ? "Pending"
+      : "Unknown";
+
+  const tone =
+    statusLabel === "Completed"
+      ? "success"
+      : statusLabel === "Pending"
+      ? "warning"
+      : "neutral";
+
+  return (
+    <Card>
+      <View style={s.rowHead}>
+        <Text style={s.name}>{item.fullname || "Unknown User"}</Text>
+        <Badge label={statusLabel} tone={tone as any} />
+      </View>
+
+      <View style={{ height: 6 }} />
+
+      <View style={s.rowBody}>
+        <View style={s.col}>
+          <Text style={s.label}>Service</Text>
+          <Text style={s.value}>{item.source?.toUpperCase() || "N/A"}</Text>
+        </View>
+        <View style={s.col}>
+          <Text style={s.label}>Date</Text>
+          <Text style={s.value}>
+            {new Date(item.inserted_at).toLocaleDateString("en-PH", {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })}
+          </Text>
+        </View>
+        <View style={[s.col, { alignItems: "flex-end", flex: 0.7 }]}>
+          <Text style={s.label}>Amount</Text>
+          <Text style={[s.value, { fontWeight: "900" }]}>
+            {peso(item.price || item.walkin_payment || 0)}
+          </Text>
+        </View>
+      </View>
+    </Card>
+  );
+}
+
+/** 🟦 Filter Chip */
+function Chip({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active?: boolean;
+  onPress?: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      style={[s.chip, active ? s.chipActive : undefined]}
+      activeOpacity={0.85}
+    >
+      <Text style={[s.chipTxt, active ? s.chipTxtActive : undefined]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+/* ---------- styles ---------- */
+const s = StyleSheet.create({
+  page: { flex: 1, backgroundColor: COLORS.bg },
+
+  controls: { padding: 16, gap: 12 },
+
+  searchWrap: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    backgroundColor: "#fff",
+  },
+  search: { paddingHorizontal: 12, paddingVertical: 10, color: COLORS.text },
+
+  filters: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+
+  actionsRow: { flexDirection: "row", alignItems: "center" },
+
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#fff",
+  },
+
+  rowHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  name: { fontSize: 16, fontWeight: "800", color: COLORS.text },
+
+  rowBody: { flexDirection: "row", alignItems: "center", marginTop: 8 },
+
+  col: { flex: 1 },
+
+  label: { fontSize: 12, color: COLORS.muted },
+
+  value: { fontSize: 14, color: COLORS.text, fontWeight: "700", marginTop: 2 },
+
+  empty: { padding: 24, alignItems: "center" },
+
+  emptyTxt: { color: COLORS.muted },
+
+  chip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: "#fff",
+  },
+  chipActive: { backgroundColor: "#EEF2FF", borderColor: "#C7D2FE" },
+  chipTxt: { fontSize: 12, color: COLORS.text },
+  chipTxtActive: { color: COLORS.brandBlue, fontWeight: "800" },
+});
