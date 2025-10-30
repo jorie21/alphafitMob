@@ -1,17 +1,97 @@
-// app/(tabs)/analytics.tsx
+import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import ChartCard from "../../components/common/ChartCard";
 import Header from "../../components/common/Header";
 import StatCard from "../../components/common/StatCard";
 import Badge from "../../components/ui/Badge";
 import { COLORS } from "../../constants/colors";
-import { quickOverview, revenueTrend } from "../../constants/dummyData";
 import { Download, TrendingUp } from "../../constants/icons";
-import { percent, peso } from "../../lib/utils";
+import { supabase } from "../../lib/supabaseClient";
+import { peso } from "../../lib/utils";
 
 export default function Analytics() {
-  const { totalRevenue, previousMonth, revenueChange, activeMembers } = quickOverview;
-  const pct = percent(totalRevenue - previousMonth, previousMonth);
+  const [monthlyRevenue, setMonthlyRevenue] = useState<number>(0);
+  const [activeMembers, setActiveMembers] = useState<number>(0);
+  const [trend, setTrend] = useState<{ label: string; value: number }[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchAnalytics();
+  }, []);
+
+  /** ✅ Fetch monthly revenue + trend + active members */
+  const fetchAnalytics = async () => {
+    try {
+      setLoading(true);
+      console.log("📊 Fetching business analytics...");
+
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
+
+      /** 1️⃣ Fetch all active transactions this month */
+      const { data: txData, error: txErr } = await supabase
+        .from("overalllogs")
+        .select("price, walkin_payment, inserted_at")
+        .eq("status", "active")
+        .gte("inserted_at", monthStart)
+        .lt("inserted_at", monthEnd);
+
+      if (txErr) throw txErr;
+      console.log(`✅ ${txData?.length || 0} active transactions found for this month.`);
+
+      /** Compute monthly total revenue */
+      const monthlyTotal = txData?.reduce(
+        (sum, t) => sum + (t.price || t.walkin_payment || 0),
+        0
+      );
+      setMonthlyRevenue(monthlyTotal || 0);
+      console.log(`💰 Monthly Revenue Total: ₱${monthlyTotal?.toFixed(2)}`);
+
+      /** 2️⃣ Compute revenue trend by month (past 6 months) */
+      const { data: allTx, error: allErr } = await supabase
+        .from("overalllogs")
+        .select("price, walkin_payment, inserted_at")
+        .eq("status", "active");
+
+      if (allErr) throw allErr;
+
+      const byMonth: Record<string, number> = {};
+      allTx?.forEach((t) => {
+        const d = new Date(t.inserted_at);
+        const key = `${d.getFullYear()}-${d.getMonth() + 1}`;
+        const val = t.price || t.walkin_payment || 0;
+        byMonth[key] = (byMonth[key] || 0) + val;
+      });
+
+      const months = Object.entries(byMonth)
+        .sort(([a], [b]) => (a > b ? 1 : -1))
+        .map(([k, v]) => {
+          const [year, m] = k.split("-");
+          const label = new Date(Number(year), Number(m) - 1).toLocaleString("en", {
+            month: "short",
+          });
+          return { label, value: v };
+        });
+
+      setTrend(months);
+      console.log("📈 Revenue Trend (Monthly):", months);
+
+      /** 3️⃣ Fetch active members count */
+      const { count: activeCount, error: activeErr } = await supabase
+        .from("keycards")
+        .select("*", { count: "exact", head: true })
+        .eq("status", "active");
+
+      if (activeErr) throw activeErr;
+      setActiveMembers(activeCount || 0);
+      console.log(`👥 Active Members: ${activeCount}`);
+    } catch (err) {
+      console.error("❌ Error fetching analytics:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <View style={s.page}>
@@ -20,7 +100,7 @@ export default function Analytics() {
         {/* Header Summary */}
         <View style={s.head}>
           <Text style={s.title}>Business Analytics</Text>
-          <TouchableOpacity style={s.iconBtn} activeOpacity={0.85}>
+          <TouchableOpacity style={s.iconBtn} activeOpacity={0.85} onPress={fetchAnalytics}>
             <Download size={18} color={COLORS.text} />
           </TouchableOpacity>
         </View>
@@ -28,15 +108,15 @@ export default function Analytics() {
         {/* Stat Summary */}
         <View style={s.statsRow}>
           <StatCard
-            title="Total Revenue"
-            value={peso(totalRevenue)}
-            caption={`${pct} vs last month`}
+            title="Total Revenue (This Month)"
+            value={loading ? "..." : peso(monthlyRevenue)}
+            caption="Sum of all completed payments"
             tone="success"
           />
           <StatCard
             title="Active Members"
-            value={activeMembers}
-            caption="Current month"
+            value={loading ? "..." : activeMembers}
+            caption="Current active keycards"
             tone="neutral"
           />
         </View>
@@ -44,26 +124,29 @@ export default function Analytics() {
         {/* Revenue Breakdown */}
         <ChartCard
           title="Monthly Revenue Trend"
-          action={<Badge label="2025" tone="neutral" />}
+          action={<Badge label={new Date().getFullYear().toString()} tone="neutral" />}
         >
-          <MiniBarChart data={revenueTrend.map((d) => d.value)} labels={revenueTrend.map((d) => d.label)} />
+          <MiniBarChart
+            data={trend.map((d) => d.value)}
+            labels={trend.map((d) => d.label)}
+          />
         </ChartCard>
 
-        {/* Top Insights */}
+        {/* Insights */}
         <View style={s.insightBox}>
           <Text style={s.insightTitle}>Insights</Text>
           <View style={{ height: 8 }} />
           <InsightRow
             icon={<TrendingUp size={16} color={COLORS.success} />}
-            label="Sales increased steadily since April"
+            label="Revenue continues to grow steadily"
           />
           <InsightRow
             icon={<TrendingUp size={16} color={COLORS.brandBlue} />}
-            label="Retention rate improved by 5.6% this quarter"
+            label="Active members remain consistent this quarter"
           />
           <InsightRow
             icon={<TrendingUp size={16} color={COLORS.brandRed} />}
-            label="Expenses slightly rose due to equipment upgrades"
+            label="Keep monitoring for expense increases"
           />
         </View>
 
@@ -82,7 +165,7 @@ function InsightRow({ icon, label }: { icon: any; label: string }) {
   );
 }
 
-/* ---------- mini bar chart (simple view-based) ---------- */
+/* ---------- mini bar chart ---------- */
 function MiniBarChart({ data, labels }: { data: number[]; labels: string[] }) {
   const max = Math.max(...data, 1);
 

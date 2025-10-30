@@ -18,7 +18,8 @@ import { peso } from "../../lib/utils";
 
 type Tx = {
   id: string;
-  fullname: string | null;
+  user_id?: string | null;
+  username?: string | null;
   source: string | null;
   plan_title?: string | null;
   price?: number | null;
@@ -37,24 +38,43 @@ export default function Transactions() {
     fetchTransactions();
   }, []);
 
-  /** ✅ Fetch from Supabase */
+  /** ✅ Fetch from Supabase with manual user merge */
   const fetchTransactions = async () => {
     try {
       setLoading(true);
       console.log("📦 Fetching transactions from Supabase...");
 
-      // Only fetch active + pending (exclude failed)
-      const { data, error } = await supabase
+      // 1️⃣ Fetch transactions (only active + pending)
+      const { data: txData, error: txErr } = await supabase
         .from("overalllogs")
         .select("*")
         .in("status", ["active", "pending"])
         .order("inserted_at", { ascending: false });
 
-      if (error) throw error;
-      console.log(`✅ ${data?.length || 0} transactions fetched.`);
-      if (data && data.length > 0) console.log("🧾 Sample:", data[0]);
+      if (txErr) throw txErr;
+      console.log(`✅ ${txData?.length || 0} transactions fetched.`);
 
-      setTransactions(data || []);
+      // 2️⃣ Fetch users separately
+      const { data: users, error: userErr } = await supabase
+        .from("users")
+        .select("id, username");
+
+      if (userErr) throw userErr;
+      console.log(`👤 ${users?.length || 0} users fetched.`);
+
+      // 3️⃣ Merge users + transactions
+      const merged = txData?.map((tx) => {
+        const user = users?.find((u) => u.id === tx.user_id);
+        return {
+          ...tx,
+          username: user?.username || "Unknown",
+        };
+      }) || [];
+
+      console.log(`🧾 ${merged.length} transactions merged successfully.`);
+      if (merged.length > 0) console.log("📋 Sample Transaction:", merged[0]);
+
+      setTransactions(merged);
     } catch (err) {
       console.error("❌ Error fetching transactions:", err);
     } finally {
@@ -75,7 +95,7 @@ export default function Transactions() {
       .filter((tx) =>
         q.length === 0
           ? true
-          : tx.fullname?.toLowerCase().includes(q) ||
+          : tx.username?.toLowerCase().includes(q) ||
             tx.source?.toLowerCase().includes(q) ||
             tx.plan_title?.toLowerCase().includes(q) ||
             tx.inserted_at.toLowerCase().includes(q)
@@ -90,7 +110,7 @@ export default function Transactions() {
       <View style={s.controls}>
         <View style={s.searchWrap}>
           <TextInput
-            placeholder="Search by name, plan, or date"
+            placeholder="Search by username, plan, or date"
             placeholderTextColor={COLORS.muted}
             value={query}
             onChangeText={setQuery}
@@ -159,7 +179,7 @@ function TxRow({ item }: { item: Tx }) {
   return (
     <Card>
       <View style={s.rowHead}>
-        <Text style={s.name}>{item.fullname || "Unknown User"}</Text>
+        <Text style={s.name}>{item.username || "Unknown User"}</Text>
         <Badge label={statusLabel} tone={tone as any} />
       </View>
 
@@ -215,9 +235,7 @@ function Chip({
 /* ---------- styles ---------- */
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: COLORS.bg },
-
   controls: { padding: 16, gap: 12 },
-
   searchWrap: {
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -225,11 +243,8 @@ const s = StyleSheet.create({
     backgroundColor: "#fff",
   },
   search: { paddingHorizontal: 12, paddingVertical: 10, color: COLORS.text },
-
   filters: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-
   actionsRow: { flexDirection: "row", alignItems: "center" },
-
   iconBtn: {
     width: 40,
     height: 40,
@@ -240,26 +255,18 @@ const s = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: "#fff",
   },
-
   rowHead: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
   name: { fontSize: 16, fontWeight: "800", color: COLORS.text },
-
   rowBody: { flexDirection: "row", alignItems: "center", marginTop: 8 },
-
   col: { flex: 1 },
-
   label: { fontSize: 12, color: COLORS.muted },
-
   value: { fontSize: 14, color: COLORS.text, fontWeight: "700", marginTop: 2 },
-
   empty: { padding: 24, alignItems: "center" },
-
   emptyTxt: { color: COLORS.muted },
-
   chip: {
     paddingHorizontal: 10,
     paddingVertical: 6,

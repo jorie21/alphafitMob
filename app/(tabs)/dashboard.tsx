@@ -14,9 +14,6 @@ import { peso } from "../../lib/utils";
 
 dayjs.extend(utc);
 
-/** ----------------------------------------------
- * DASHBOARD SCREEN
- * ---------------------------------------------- */
 export default function Dashboard() {
   const [activeMembers, setActiveMembers] = useState<number>(0);
   const [todaysSales, setTodaysSales] = useState<number>(0);
@@ -25,7 +22,7 @@ export default function Dashboard() {
   const [trendLabels, setTrendLabels] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  const previousMonth = 110000; // static baseline
+  const previousMonth = 110000;
   const changePositive = todaysRevenue >= previousMonth;
   const changePct = previousMonth
     ? ((todaysRevenue - previousMonth) / previousMonth) * 100
@@ -36,7 +33,7 @@ export default function Dashboard() {
     fetchRevenueTrend();
   }, []);
 
-  /** ✅ Fetch Active Members + Today's Revenue */
+  /** ✅ Fetch Active Members + Today’s Revenue + Today’s Sales */
   const fetchDashboardData = async (): Promise<void> => {
     try {
       setLoading(true);
@@ -52,20 +49,32 @@ export default function Dashboard() {
       setActiveMembers(activeCount ?? 0);
       console.log("✅ Active Members:", activeCount);
 
-      // 2️⃣ Today's Revenue from the view
-      const { data: revenueData, error: revErr } = await supabase
-        .from("todays_revenue_view")
-        .select("*")
-        .single();
+      // 2️⃣ Today's Sales + Revenue (directly from overalllogs)
+      const startOfDay = dayjs().startOf("day").toISOString();
+      const endOfDay = dayjs().endOf("day").toISOString();
 
-      if (revErr) throw revErr;
+      const { data: salesData, error: salesErr } = await supabase
+        .from("overalllogs")
+        .select("price, walkin_payment, created_at")
+        .eq("status", "active")
+        .gte("created_at", startOfDay)
+        .lte("created_at", endOfDay);
 
-      console.log("💰 Today's Revenue View:", revenueData);
+      if (salesErr) throw salesErr;
 
-      setTodaysRevenue(Number(revenueData?.total_revenue || 0));
-      setTodaysSales(Number(revenueData?.total_transactions || 0));
-    } catch (err: any) {
-      console.error("❌ Dashboard Fetch Error:", JSON.stringify(err, null, 2));
+      const totalSales = salesData?.length || 0;
+      const totalRevenue = salesData?.reduce(
+        (sum, s) => sum + Number(s.price || s.walkin_payment || 0),
+        0
+      );
+
+      console.log(`🧾 Today's Sales Count: ${totalSales}`);
+      console.log(`💰 Today's Revenue: ₱${totalRevenue}`);
+
+      setTodaysSales(totalSales);
+      setTodaysRevenue(totalRevenue);
+    } catch (err) {
+      console.error("❌ Dashboard Fetch Error:", err);
     } finally {
       setLoading(false);
     }
@@ -75,7 +84,6 @@ export default function Dashboard() {
   const fetchRevenueTrend = async (): Promise<void> => {
     try {
       console.log("📈 Fetching Revenue Trend...");
-
       const endPH = dayjs().utc().add(8, "hour").endOf("day");
       const startPH = endPH.subtract(6, "day").startOf("day");
 
@@ -84,85 +92,32 @@ export default function Dashboard() {
         days.push(dayjs().subtract(i, "day").format("MMM D"));
       }
 
-      const [memberships, personal, groups, keycards, walkins] =
-        await Promise.all([
-          supabase
-            .from("memberships")
-            .select("price, created_at, status")
-            .gte("created_at", startPH.toISOString())
-            .lte("created_at", endPH.toISOString())
-            .eq("status", "active"),
-          supabase
-            .from("personal_training")
-            .select("price, created_at, status")
-            .gte("created_at", startPH.toISOString())
-            .lte("created_at", endPH.toISOString())
-            .eq("status", "active"),
-          supabase
-            .from("group_classes")
-            .select("price, created_at, status")
-            .gte("created_at", startPH.toISOString())
-            .lte("created_at", endPH.toISOString())
-            .eq("status", "active"),
-          supabase
-            .from("keycards")
-            .select("type, status, created_at")
-            .gte("created_at", startPH.toISOString())
-            .lte("created_at", endPH.toISOString())
-            .eq("status", "active"),
-          supabase
-            .from("overalllogs")
-            .select("walkin_payment, inserted_at")
-            .gte("inserted_at", startPH.toISOString())
-            .lte("inserted_at", endPH.toISOString()),
-        ]);
+      const { data: logs, error } = await supabase
+        .from("overalllogs")
+        .select("price, walkin_payment, created_at, status")
+        .eq("status", "active")
+        .gte("created_at", startPH.toISOString())
+        .lte("created_at", endPH.toISOString());
 
-      const sumPrices = (data: any[], key = "price") =>
-        data.reduce((sum, r) => sum + Number(r[key] || 0), 0);
+      if (error) throw error;
 
-      const allRevenues: number[] = [];
-
+      const revenues: number[] = [];
       for (let i = 6; i >= 0; i--) {
-        const date = dayjs().subtract(i, "day").format("YYYY-MM-DD");
+        const day = dayjs().subtract(i, "day").format("YYYY-MM-DD");
+        const dailyLogs =
+          logs?.filter(
+            (r) => dayjs(r.created_at).format("YYYY-MM-DD") === day
+          ) || [];
 
-        const dailyMemberships = memberships.data?.filter(
-          (r) => dayjs(r.created_at).format("YYYY-MM-DD") === date
+        const dailyTotal = dailyLogs.reduce(
+          (sum, r) => sum + Number(r.price || r.walkin_payment || 0),
+          0
         );
-        const dailyPersonal = personal.data?.filter(
-          (r) => dayjs(r.created_at).format("YYYY-MM-DD") === date
-        );
-        const dailyGroups = groups.data?.filter(
-          (r) => dayjs(r.created_at).format("YYYY-MM-DD") === date
-        );
-        const dailyKeycards = keycards.data?.filter(
-          (r) => dayjs(r.created_at).format("YYYY-MM-DD") === date
-        );
-        const dailyWalkins = walkins.data?.filter(
-          (r) => dayjs(r.inserted_at).format("YYYY-MM-DD") === date
-        );
-
-        const keycardTotal =
-          dailyKeycards?.reduce((sum, r) => {
-            const price =
-              r.type?.toLowerCase() === "vip"
-                ? 799
-                : r.type?.toLowerCase() === "basic"
-                ? 150
-                : 0;
-            return sum + price;
-          }, 0) || 0;
-
-        const total =
-          sumPrices(dailyMemberships || []) +
-          sumPrices(dailyPersonal || []) +
-          sumPrices(dailyGroups || []) +
-          keycardTotal +
-          sumPrices(dailyWalkins || [], "walkin_payment");
-
-        allRevenues.push(total);
+        revenues.push(dailyTotal);
       }
 
-      setTrendData(allRevenues);
+      console.log("📊 7-Day Revenue Trend:", revenues);
+      setTrendData(revenues);
       setTrendLabels(days);
     } catch (err) {
       console.error("❌ Revenue Trend Fetch Error:", err);
@@ -172,11 +127,7 @@ export default function Dashboard() {
   return (
     <View style={s.page}>
       <Header />
-
-      <ScrollView
-        contentContainerStyle={s.content}
-        showsVerticalScrollIndicator={false}
-      >
+      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
         {/* Quick Overview */}
         <View style={s.card}>
           <View style={s.cardHeader}>
@@ -247,6 +198,8 @@ export default function Dashboard() {
     </View>
   );
 }
+
+/* ---------- MiniLineChart stays the same ---------- */
 
 /** ----------------------------------------------
  * MINI LINE CHART (Improved UI for Non-Analytics Users)

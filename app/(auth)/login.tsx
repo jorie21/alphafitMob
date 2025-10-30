@@ -1,6 +1,7 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router } from "expo-router";
 import { Lock, Mail } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Alert,
   Image,
@@ -14,21 +15,63 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { supabase } from "../../lib/supabaseClient";
 
-// Hardcoded credentials (for simplicity, as requested)
-const EMAIL = "alphafit@gmail.com";
-const PASS = "helloworld123";
+const BRAND_RED = "#E11D2E";
+const TEXT_DARK = "#0F172A";
 
 export default function LoginScreen() {
-  const [remember, setRemember] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(false);
 
-  const handleSignIn = () => {
-    if (email.toLowerCase() === EMAIL.toLowerCase() && password === PASS) {
+  useEffect(() => {
+    checkSession();
+  }, []);
+
+  /** ✅ Auto-login if session exists */
+  const checkSession = async () => {
+    const session = await AsyncStorage.getItem("alphafit_session");
+    if (session) {
+      console.log("🔐 Existing session found, redirecting...");
       router.replace("/(tabs)/dashboard");
-    } else {
-      Alert.alert("Error", "Invalid email or password");
+    }
+  };
+
+  /** ✅ Handle Login */
+  const handleSignIn = async () => {
+    if (!email || !password)
+      return Alert.alert("Missing Info", "Please enter your email and password.");
+
+    try {
+      console.log("📡 Signing in with Supabase...");
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+
+      const user = data?.user;
+      if (!user) throw new Error("User not found.");
+
+      // 🔒 Check if role is admin
+      const { data: profile, error: profErr } = await supabase
+        .from("users")
+        .select("role")
+        .eq("id", user.id)
+        .single();
+
+      if (profErr) throw profErr;
+
+      if (profile.role !== "admin") {
+        await supabase.auth.signOut();
+        return Alert.alert("Access Denied", "This app is only for AlphaFit Admins.");
+      }
+
+      if (remember) await AsyncStorage.setItem("alphafit_session", "true");
+
+      Alert.alert("Welcome!", "Login successful.");
+      router.replace("/(tabs)/dashboard");
+    } catch (err: any) {
+      console.error("❌ Login error:", err);
+      Alert.alert("Login Failed", err.message || "Invalid credentials");
     }
   };
 
@@ -39,9 +82,8 @@ export default function LoginScreen() {
     >
       <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
         <View style={s.container}>
-          {/* Card */}
           <View style={s.card}>
-            {/* Brand */}
+            {/* BRAND */}
             <Text style={s.brandTop}>
               ALPHA <Text style={s.brandAccent}>FITNESS</Text>
             </Text>
@@ -54,7 +96,7 @@ export default function LoginScreen() {
 
             <Text style={s.portalLabel}>OWNER PORTAL</Text>
 
-            {/* Email */}
+            {/* EMAIL */}
             <View style={s.inputWrap}>
               <Mail size={18} color="#6B7280" style={s.inputIcon} />
               <TextInput
@@ -68,7 +110,7 @@ export default function LoginScreen() {
               />
             </View>
 
-            {/* Password */}
+            {/* PASSWORD */}
             <View style={{ height: 12 }} />
             <View style={s.inputWrap}>
               <Lock size={18} color="#6B7280" style={s.inputIcon} />
@@ -82,7 +124,7 @@ export default function LoginScreen() {
               />
             </View>
 
-            {/* Remember + spacer */}
+            {/* REMEMBER ME */}
             <View style={s.rememberRow}>
               <Pressable
                 onPress={() => setRemember((v) => !v)}
@@ -93,18 +135,14 @@ export default function LoginScreen() {
               <Text style={s.rememberText}>Remember me</Text>
             </View>
 
-            {/* Sign in */}
-            <TouchableOpacity
-              style={s.signInBtn}
-              onPress={handleSignIn}
-              activeOpacity={0.9}
-            >
+            {/* LOGIN BUTTON */}
+            <TouchableOpacity style={s.signInBtn} onPress={handleSignIn} activeOpacity={0.9}>
               <Text style={s.signInText}>Sign in</Text>
             </TouchableOpacity>
 
-            {/* Forgot password */}
-            <TouchableOpacity onPress={() => router.push("/(auth)/forgot-password")}>
-              <Text style={s.forgotText}>Forgot Password</Text>
+            {/* RESET PASSWORD */}
+            <TouchableOpacity onPress={() => router.push("/(auth)/reset-password")}>
+              <Text style={s.forgotText}>Reset Password</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -112,9 +150,6 @@ export default function LoginScreen() {
     </KeyboardAvoidingView>
   );
 }
-
-const BRAND_RED = "#E11D2E";
-const TEXT_DARK = "#0F172A";
 
 const s = StyleSheet.create({
   container: {
@@ -128,7 +163,6 @@ const s = StyleSheet.create({
     borderRadius: 22,
     paddingHorizontal: 18,
     paddingVertical: 24,
-    // soft outer “glow” like your mock
     shadowColor: "#000",
     shadowOpacity: 0.12,
     shadowRadius: 16,
@@ -143,13 +177,7 @@ const s = StyleSheet.create({
     color: TEXT_DARK,
   },
   brandAccent: { color: BRAND_RED, fontWeight: "900" },
-  logo: {
-    width: 96,
-    height: 96,
-    alignSelf: "center",
-    marginTop: 14,
-    marginBottom: 6,
-  },
+  logo: { width: 96, height: 96, alignSelf: "center", marginTop: 14, marginBottom: 6 },
   portalLabel: {
     textAlign: "center",
     color: BRAND_RED,
@@ -166,24 +194,9 @@ const s = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: "#FFF",
   },
-  inputIcon: {
-    position: "absolute",
-    left: 12,
-    zIndex: 1,
-  },
-  input: {
-    height: "100%",
-    paddingLeft: 40,
-    paddingRight: 12,
-    fontSize: 14,
-    color: TEXT_DARK,
-  },
-  rememberRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 12,
-    marginBottom: 8,
-  },
+  inputIcon: { position: "absolute", left: 12, zIndex: 1 },
+  input: { height: "100%", paddingLeft: 40, paddingRight: 12, fontSize: 14, color: TEXT_DARK },
+  rememberRow: { flexDirection: "row", alignItems: "center", marginTop: 12, marginBottom: 8 },
   checkbox: {
     width: 16,
     height: 16,
@@ -194,15 +207,8 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  checkboxChecked: {
-    backgroundColor: "#2563EB",
-  },
-  checkboxDot: {
-    width: 8,
-    height: 8,
-    backgroundColor: "white",
-    borderRadius: 2,
-  },
+  checkboxChecked: { backgroundColor: "#2563EB" },
+  checkboxDot: { width: 8, height: 8, backgroundColor: "white", borderRadius: 2 },
   rememberText: { color: "#111827", fontSize: 12 },
   signInBtn: {
     backgroundColor: BRAND_RED,
@@ -213,11 +219,5 @@ const s = StyleSheet.create({
     marginTop: 10,
   },
   signInText: { color: "white", fontWeight: "700", fontSize: 15 },
-  forgotText: {
-    textAlign: "center",
-    color: "#2563EB",
-    marginTop: 12,
-    fontSize: 12,
-    fontWeight: "600",
-  },
+  forgotText: { textAlign: "center", color: "#2563EB", marginTop: 12, fontSize: 12, fontWeight: "600" },
 });
