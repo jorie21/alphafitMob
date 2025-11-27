@@ -1,11 +1,10 @@
-
 {
   "expo": {
-    "name": "alphafitMob",
-    "slug": "alphafitMob",
+    "name": "alphafitness owner",
+    "slug": "alphafit-owner",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/android-icon-foreground.png",
+    "icon": "./assets/images/alphafit-logo.png",
     "scheme": "alphafitmob",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -13,6 +12,9 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.alphafitness.owner",   // <- unique, all lowercase, no spaces
+      "versionCode": 2,                      // bump to 2, 3, ... for future builds
+      "permissions": [],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -24,7 +26,7 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/android-icon-background.png"
+      "favicon": "./assets/images/alphafit-logo.png"
     },
     "plugins": [
       "expo-router",
@@ -44,7 +46,13 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
-    
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "76224e61-4c8e-4e0f-8ced-e820fbe09704"
+      }
+    },
+    "owner": "alphafitness"
   }
 }

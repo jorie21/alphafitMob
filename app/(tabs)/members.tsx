@@ -14,6 +14,7 @@ import Badge from "../../components/ui/Badge";
 import Card from "../../components/ui/Card";
 import { COLORS } from "../../constants/colors";
 import { Users } from "../../constants/icons";
+import { useGlobalRefresh } from "../../lib/refresh-context";
 import { supabase } from "../../lib/supabaseClient";
 
 /** 🔹 Data type */
@@ -24,10 +25,11 @@ type Member = {
   type?: string | null;
   status: string;
   created_at: string;
-  avatar?: string | null;
+  avatar?: string;
 };
 
 export default function Members() {
+   const { refreshKey } = useGlobalRefresh();
   const [members, setMembers] = useState<Member[]>([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"All" | "Active" | "Inactive">("All");
@@ -35,7 +37,7 @@ export default function Members() {
 
   useEffect(() => {
     fetchMembers();
-  }, []);
+  }, [refreshKey]);
 
   /** ✅ Manual fetch + merge of keycards and users */
   const fetchMembers = async () => {

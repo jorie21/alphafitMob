@@ -1,9 +1,21 @@
+// components/common/Header.tsx
 import { router } from "expo-router";
-import { Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { COLORS } from "../../constants/colors";
-import { Bell, Settings as Gear } from "../../constants/icons";
+import { Bell, Settings as Gear, RefreshCw } from "../../constants/icons";
+import { useNotifications } from "../../lib/notifications-context";
+import { useGlobalRefresh } from "../../lib/refresh-context";
 
 export default function Header() {
+  const { unreadCount } = useNotifications();
+  const { triggerRefresh } = useGlobalRefresh();
+
   return (
     <View style={s.wrap}>
       {/* Left side: logo + brand */}
@@ -24,16 +36,38 @@ export default function Header() {
 
       {/* Right side: icons */}
       <View style={s.icons}>
-        <TouchableOpacity style={s.iconBtn} activeOpacity={0.8}>
-          <Bell size={18} color={COLORS.text} />
+        {/* refresh */}
+        <TouchableOpacity
+          style={s.iconBtn}
+          activeOpacity={0.8}
+          onPress={triggerRefresh}
+        >
+          <RefreshCw size={18} color={COLORS.text} />
         </TouchableOpacity>
 
-      <TouchableOpacity
-        style={s.iconBtn}
-        activeOpacity={0.8}
-       onPress={() => router.push("/(modals)/settings")}   // <- open modal
+        {/* notification */}
+        <TouchableOpacity
+          style={s.iconBtn}
+          activeOpacity={0.8}
+          onPress={() => router.push("/(modals)/notifications")}
         >
-        <Gear size={18} color={COLORS.text} />
+          <Bell size={18} color={COLORS.text} />
+          {unreadCount > 0 && (
+            <View style={s.badgeDot}>
+              <Text style={s.badgeText}>
+                {unreadCount > 9 ? "9+" : unreadCount}
+              </Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
+        {/* settings */}
+        <TouchableOpacity
+          style={s.iconBtn}
+          activeOpacity={0.8}
+          onPress={() => router.push("/(modals)/settings")}
+        >
+          <Gear size={18} color={COLORS.text} />
         </TouchableOpacity>
       </View>
     </View>
@@ -71,5 +105,22 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#fff",
+  },
+  badgeDot: {
+    position: "absolute",
+    top: 2,
+    right: 2,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: COLORS.brandRed,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 3,
+  },
+  badgeText: {
+    color: "#fff",
+    fontSize: 10,
+    fontWeight: "800",
   },
 });

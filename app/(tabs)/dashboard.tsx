@@ -9,12 +9,15 @@ import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import { COLORS } from "../../constants/colors";
 import { TrendingUp } from "../../constants/icons";
+import { useGlobalRefresh } from "../../lib/refresh-context";
 import { supabase } from "../../lib/supabaseClient";
 import { peso } from "../../lib/utils";
+
 
 dayjs.extend(utc);
 
 export default function Dashboard() {
+  const { refreshKey } = useGlobalRefresh();
   const [activeMembers, setActiveMembers] = useState<number>(0);
   const [todaysSales, setTodaysSales] = useState<number>(0);
   const [todaysRevenue, setTodaysRevenue] = useState<number>(0);
@@ -31,98 +34,98 @@ export default function Dashboard() {
   useEffect(() => {
     fetchDashboardData();
     fetchRevenueTrend();
-  }, []);
+  }, [refreshKey]);
 
-  /** ✅ Fetch Active Members + Today’s Revenue + Today’s Sales */
-  const fetchDashboardData = async (): Promise<void> => {
-    try {
-      setLoading(true);
-      console.log("📊 Fetching Dashboard Data...");
+  /** ✅ Fetch Active Members + Today’s Revenuer + Today’s Sales */
+ const fetchDashboardData = async (): Promise<void> => {
+  try {
+    setLoading(true);
 
-      // 1️⃣ Active Members
-      const { count: activeCount, error: activeErr } = await supabase
-        .from("keycards")
-        .select("*", { count: "exact", head: true })
-        .eq("status", "active");
+    // 1️⃣ Active Members (unchanged)
+    const { count: activeCount, error: activeErr } = await supabase
+      .from("keycards")
+      .select("*", { count: "exact", head: true })
+      .eq("status", "active");
 
-      if (activeErr) throw activeErr;
-      setActiveMembers(activeCount ?? 0);
-      console.log("✅ Active Members:", activeCount);
+    if (activeErr) throw activeErr;
+    setActiveMembers(activeCount ?? 0);
 
-      // 2️⃣ Today's Sales + Revenue (directly from overalllogs)
-      const startOfDay = dayjs().startOf("day").toISOString();
-      const endOfDay = dayjs().endOf("day").toISOString();
+    // 2️⃣ Today's Sales + Revenue (now using all_services)
+    const startOfDay = dayjs().startOf("day").toISOString();
+    const endOfDay = dayjs().endOf("day").toISOString();
 
-      const { data: salesData, error: salesErr } = await supabase
-        .from("overalllogs")
-        .select("price, walkin_payment, created_at")
-        .eq("status", "active")
-        .gte("created_at", startOfDay)
-        .lte("created_at", endOfDay);
+    const { data: salesData, error: salesErr } = await supabase
+      .from("all_services")
+      .select("price, walkin_status, status, created_at")
+      .in("status", ["PAID", "paid", "ACTIVE", "active"])
+      .gte("created_at", startOfDay)
+      .lte("created_at", endOfDay);
 
-      if (salesErr) throw salesErr;
+    if (salesErr) throw salesErr;
 
-      const totalSales = salesData?.length || 0;
-      const totalRevenue = salesData?.reduce(
-        (sum, s) => sum + Number(s.price || s.walkin_payment || 0),
-        0
-      );
+    const totalSales = salesData?.length || 0;
 
-      console.log(`🧾 Today's Sales Count: ${totalSales}`);
-      console.log(`💰 Today's Revenue: ₱${totalRevenue}`);
+    const totalRevenue = salesData?.reduce(
+      (sum, s) => sum + Number(s.price || s.walkin_status || 0),
+      0
+    );
 
-      setTodaysSales(totalSales);
-      setTodaysRevenue(totalRevenue);
-    } catch (err) {
-      console.error("❌ Dashboard Fetch Error:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    setTodaysSales(totalSales);
+    setTodaysRevenue(totalRevenue);
+
+  } catch (err) {
+    console.error("Dashboard Fetch Error:", err);
+  } finally {
+    setLoading(false);
+  }
+};
 
   /** 📈 Fetch Revenue Trend (Last 7 Days) */
   const fetchRevenueTrend = async (): Promise<void> => {
-    try {
-      console.log("📈 Fetching Revenue Trend...");
-      const endPH = dayjs().utc().add(8, "hour").endOf("day");
-      const startPH = endPH.subtract(6, "day").startOf("day");
+  try {
+    const endPH = dayjs().utc().add(8, "hour").endOf("day");
+    const startPH = endPH.subtract(6, "day").startOf("day");
 
-      const days: string[] = [];
-      for (let i = 6; i >= 0; i--) {
-        days.push(dayjs().subtract(i, "day").format("MMM D"));
-      }
-
-      const { data: logs, error } = await supabase
-        .from("overalllogs")
-        .select("price, walkin_payment, created_at, status")
-        .eq("status", "active")
-        .gte("created_at", startPH.toISOString())
-        .lte("created_at", endPH.toISOString());
-
-      if (error) throw error;
-
-      const revenues: number[] = [];
-      for (let i = 6; i >= 0; i--) {
-        const day = dayjs().subtract(i, "day").format("YYYY-MM-DD");
-        const dailyLogs =
-          logs?.filter(
-            (r) => dayjs(r.created_at).format("YYYY-MM-DD") === day
-          ) || [];
-
-        const dailyTotal = dailyLogs.reduce(
-          (sum, r) => sum + Number(r.price || r.walkin_payment || 0),
-          0
-        );
-        revenues.push(dailyTotal);
-      }
-
-      console.log("📊 7-Day Revenue Trend:", revenues);
-      setTrendData(revenues);
-      setTrendLabels(days);
-    } catch (err) {
-      console.error("❌ Revenue Trend Fetch Error:", err);
+    const days: string[] = [];
+    for (let i = 6; i >= 0; i--) {
+      days.push(dayjs().subtract(i, "day").format("MMM D"));
     }
-  };
+
+    // now using all_services
+    const { data: logs, error } = await supabase
+      .from("all_services")
+      .select("price, walkin_status, created_at, status")
+      .eq("status", ["PAID", "paid", "ACTIVE", "active"])
+      .gte("created_at", startPH.toISOString())
+      .lte("created_at", endPH.toISOString());
+
+    if (error) throw error;
+
+    const revenues: number[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const day = dayjs().subtract(i, "day").format("YYYY-MM-DD");
+
+      const dailyLogs =
+        logs?.filter(
+          (r) => dayjs(r.created_at).format("YYYY-MM-DD") === day
+        ) || [];
+
+      const dailyTotal = dailyLogs.reduce(
+        (sum, r) => sum + Number(r.price || r.walkin_status || 0),
+        0
+      );
+
+      revenues.push(dailyTotal);
+    }
+
+    setTrendLabels(days);
+    setTrendData(revenues);
+
+  } catch (err) {
+    console.error("Revenue Trend Fetch Error:", err);
+  }
+};
+
 
   return (
     <View style={s.page}>

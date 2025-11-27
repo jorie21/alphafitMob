@@ -6,10 +6,12 @@ import StatCard from "../../components/common/StatCard";
 import Badge from "../../components/ui/Badge";
 import { COLORS } from "../../constants/colors";
 import { Download, TrendingUp } from "../../constants/icons";
+import { useGlobalRefresh } from "../../lib/refresh-context";
 import { supabase } from "../../lib/supabaseClient";
 import { peso } from "../../lib/utils";
 
 export default function Analytics() {
+   const { refreshKey } = useGlobalRefresh();
   const [monthlyRevenue, setMonthlyRevenue] = useState<number>(0);
   const [activeMembers, setActiveMembers] = useState<number>(0);
   const [trend, setTrend] = useState<{ label: string; value: number }[]>([]);
@@ -17,81 +19,84 @@ export default function Analytics() {
 
   useEffect(() => {
     fetchAnalytics();
-  }, []);
+  }, [refreshKey]);
 
-  /** ✅ Fetch monthly revenue + trend + active members */
-  const fetchAnalytics = async () => {
-    try {
-      setLoading(true);
-      console.log("📊 Fetching business analytics...");
+  /** ✅ Fetch monthly revenue + trend + active members (using all_services) */
+const fetchAnalytics = async () => {
+  try {
+    setLoading(true);
+    console.log("📊 Fetching business analytics...");
 
-      const now = new Date();
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
 
-      /** 1️⃣ Fetch all active transactions this month */
-      const { data: txData, error: txErr } = await supabase
-        .from("overalllogs")
-        .select("price, walkin_payment, inserted_at")
-        .eq("status", "active")
-        .gte("inserted_at", monthStart)
-        .lt("inserted_at", monthEnd);
+    /** 1️⃣ Fetch all completed transactions this month (from all_services) */
+    const { data: txData, error: txErr } = await supabase
+      .from("all_services")
+      .select("price, created_at, status")
+      .in("status", ["active", "PAID", "paid"])          // 🔥 CHANGED
+      .gte("created_at", monthStart)
+      .lt("created_at", monthEnd);
 
-      if (txErr) throw txErr;
-      console.log(`✅ ${txData?.length || 0} active transactions found for this month.`);
+    if (txErr) throw txErr;
+    console.log(`✅ ${txData?.length || 0} completed transactions found for this month.`);
 
-      /** Compute monthly total revenue */
-      const monthlyTotal = txData?.reduce(
-        (sum, t) => sum + (t.price || t.walkin_payment || 0),
-        0
-      );
-      setMonthlyRevenue(monthlyTotal || 0);
-      console.log(`💰 Monthly Revenue Total: ₱${monthlyTotal?.toFixed(2)}`);
+    const monthlyTotal =
+      txData?.reduce((sum, t: any) => sum + Number(t.price ?? 0), 0) ?? 0;
 
-      /** 2️⃣ Compute revenue trend by month (past 6 months) */
-      const { data: allTx, error: allErr } = await supabase
-        .from("overalllogs")
-        .select("price, walkin_payment, inserted_at")
-        .eq("status", "active");
+    setMonthlyRevenue(monthlyTotal);
+    console.log(`💰 Monthly Revenue Total: ₱${monthlyTotal.toFixed(2)}`);
 
-      if (allErr) throw allErr;
+    /** 2️⃣ Compute revenue trend by month (past ~6 months) */
+    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1).toISOString();
 
-      const byMonth: Record<string, number> = {};
-      allTx?.forEach((t) => {
-        const d = new Date(t.inserted_at);
-        const key = `${d.getFullYear()}-${d.getMonth() + 1}`;
-        const val = t.price || t.walkin_payment || 0;
-        byMonth[key] = (byMonth[key] || 0) + val;
+    const { data: allTx, error: allErr } = await supabase
+      .from("all_services")
+      .select("price, created_at, status")
+      .in("status", ["active", "PAID", "paid"])          // 🔥 CHANGED TOO
+      .gte("created_at", sixMonthsAgo)
+      .lt("created_at", monthEnd);
+
+    if (allErr) throw allErr;
+
+    const byMonth: Record<string, number> = {};
+    allTx?.forEach((t: any) => {
+      const d = new Date(t.created_at);
+      const key = `${d.getFullYear()}-${d.getMonth() + 1}`;
+      const val = Number(t.price ?? 0);
+      byMonth[key] = (byMonth[key] || 0) + val;
+    });
+
+    const months = Object.entries(byMonth)
+      .sort(([a], [b]) => (a > b ? 1 : -1))
+      .map(([k, v]) => {
+        const [year, m] = k.split("-");
+        const label = new Date(Number(year), Number(m) - 1).toLocaleString("en", {
+          month: "short",
+        });
+        return { label, value: v };
       });
 
-      const months = Object.entries(byMonth)
-        .sort(([a], [b]) => (a > b ? 1 : -1))
-        .map(([k, v]) => {
-          const [year, m] = k.split("-");
-          const label = new Date(Number(year), Number(m) - 1).toLocaleString("en", {
-            month: "short",
-          });
-          return { label, value: v };
-        });
+    setTrend(months);
+    console.log("📈 Revenue Trend (Monthly):", months);
 
-      setTrend(months);
-      console.log("📈 Revenue Trend (Monthly):", months);
+    /** 3️⃣ Active members same as before */
+    const { count: activeCount, error: activeErr } = await supabase
+      .from("keycards")
+      .select("*", { count: "exact", head: true })
+      .eq("status", "active");
 
-      /** 3️⃣ Fetch active members count */
-      const { count: activeCount, error: activeErr } = await supabase
-        .from("keycards")
-        .select("*", { count: "exact", head: true })
-        .eq("status", "active");
+    if (activeErr) throw activeErr;
+    setActiveMembers(activeCount || 0);
+    console.log(`👥 Active Members: ${activeCount}`);
+  } catch (err) {
+    console.error("❌ Error fetching analytics:", err);
+  } finally {
+    setLoading(false);
+  }
+};
 
-      if (activeErr) throw activeErr;
-      setActiveMembers(activeCount || 0);
-      console.log(`👥 Active Members: ${activeCount}`);
-    } catch (err) {
-      console.error("❌ Error fetching analytics:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <View style={s.page}>

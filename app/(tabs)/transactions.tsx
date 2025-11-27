@@ -13,22 +13,24 @@ import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
 import { COLORS } from "../../constants/colors";
 import { Download } from "../../constants/icons";
+import { useGlobalRefresh } from "../../lib/refresh-context";
 import { supabase } from "../../lib/supabaseClient";
 import { peso } from "../../lib/utils";
 
 type Tx = {
-  id: string;
-  user_id?: string | null;
-  username?: string | null;
+  record_id: string;
+  user_id: string | null;
+  username: string;
   source: string | null;
-  plan_title?: string | null;
-  price?: number | null;
-  walkin_payment?: number | null;
-  status: string;
-  inserted_at: string;
+  plan_title: string | null;
+  price: number | null;
+  walkin_payment: number | null;
+  status: string | null;
+  created_at: string;
 };
 
 export default function Transactions() {
+   const { refreshKey } = useGlobalRefresh();
   const [transactions, setTransactions] = useState<Tx[]>([]);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"ALL" | "Completed" | "Pending">("ALL");
@@ -36,7 +38,7 @@ export default function Transactions() {
 
   useEffect(() => {
     fetchTransactions();
-  }, []);
+  }, [refreshKey]);
 
   /** ✅ Fetch from Supabase with manual user merge */
   const fetchTransactions = async () => {
@@ -44,12 +46,12 @@ export default function Transactions() {
       setLoading(true);
       console.log("📦 Fetching transactions from Supabase...");
 
-      // 1️⃣ Fetch transactions (only active + pending)
+      // 1️⃣ Fetch from all_services (active + pending + paid)
       const { data: txData, error: txErr } = await supabase
-        .from("overalllogs")
+        .from("all_services")
         .select("*")
-        .in("status", ["active", "pending"])
-        .order("inserted_at", { ascending: false });
+        .in("status", ["active", "pending", "PAID", "paid"])
+        .order("created_at", { ascending: false });
 
       if (txErr) throw txErr;
       console.log(`✅ ${txData?.length || 0} transactions fetched.`);
@@ -62,17 +64,27 @@ export default function Transactions() {
       if (userErr) throw userErr;
       console.log(`👤 ${users?.length || 0} users fetched.`);
 
-      // 3️⃣ Merge users + transactions
-      const merged = txData?.map((tx) => {
-        const user = users?.find((u) => u.id === tx.user_id);
-        return {
-          ...tx,
-          username: user?.username || "Unknown",
-        };
-      }) || [];
+      // 3️⃣ Normalize + merge shape to Tx
+      const merged: Tx[] =
+        txData?.map((tx: any) => {
+          const user = users?.find((u) => u.id === tx.user_id);
+          return {
+            record_id: tx.record_id,
+            user_id: tx.user_id ?? null,
+            username: user?.username ?? "Unknown",
+            source: tx.source ?? null,
+            plan_title:
+              tx.plan_title ?? tx.title ?? tx.gymplan ?? null, // best-effort label
+            price: tx.price ?? null,
+            walkin_payment: tx.walkin_payment ?? null,
+            status: tx.status ?? null,
+            created_at: tx.created_at, // 🔥 use created_at from view
+          };
+        }) ?? [];
 
-      console.log(`🧾 ${merged.length} transactions merged successfully.`);
-      if (merged.length > 0) console.log("📋 Sample Transaction:", merged[0]);
+      if (merged.length > 0) {
+        console.log("📋 Sample Transaction:", merged[0]);
+      }
 
       setTransactions(merged);
     } catch (err) {
@@ -82,23 +94,27 @@ export default function Transactions() {
     }
   };
 
+  const normalizeStatus = (s?: string | null) => s?.toLowerCase() ?? "";
+
   /** 🔍 Filter + Search logic */
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (transactions as Tx[])
+
+    return transactions
       .filter((tx) => {
+        const st = normalizeStatus(tx.status);
         if (status === "ALL") return true;
-        if (status === "Completed") return tx.status === "active";
-        if (status === "Pending") return tx.status === "pending";
+        if (status === "Completed") return st === "active" || st === "paid";
+        if (status === "Pending") return st === "pending";
         return false;
       })
       .filter((tx) =>
         q.length === 0
           ? true
-          : tx.username?.toLowerCase().includes(q) ||
-            tx.source?.toLowerCase().includes(q) ||
-            tx.plan_title?.toLowerCase().includes(q) ||
-            tx.inserted_at.toLowerCase().includes(q)
+          : tx.username.toLowerCase().includes(q) ||
+            (tx.source ?? "").toLowerCase().includes(q) ||
+            (tx.plan_title ?? "").toLowerCase().includes(q) ||
+            tx.created_at.toLowerCase().includes(q)
       );
   }, [query, status, transactions]);
 
@@ -135,7 +151,11 @@ export default function Transactions() {
         <View style={s.actionsRow}>
           <Button title="Export CSV" variant="outline" />
           <View style={{ width: 8 }} />
-          <TouchableOpacity style={s.iconBtn} activeOpacity={0.9} onPress={fetchTransactions}>
+          <TouchableOpacity
+            style={s.iconBtn}
+            activeOpacity={0.9}
+            onPress={fetchTransactions}
+          >
             <Download size={18} color={COLORS.text} />
           </TouchableOpacity>
         </View>
@@ -144,7 +164,7 @@ export default function Transactions() {
       {/* List */}
       <FlatList
         data={filtered}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(item) => item.record_id} // 🔥 FIXED key
         contentContainerStyle={{ padding: 16, paddingTop: 0 }}
         ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
         renderItem={({ item }) => <TxRow item={item} />}
@@ -162,10 +182,13 @@ export default function Transactions() {
 
 /** 🧾 Transaction Card Row */
 function TxRow({ item }: { item: Tx }) {
+  const normalizeStatus = (s?: string | null) => s?.toLowerCase() ?? "";
+
+  const st = normalizeStatus(item.status);
   const statusLabel =
-    item.status === "active"
+    st === "active" || st === "paid"
       ? "Completed"
-      : item.status === "pending"
+      : st === "pending"
       ? "Pending"
       : "Unknown";
 
@@ -193,7 +216,7 @@ function TxRow({ item }: { item: Tx }) {
         <View style={s.col}>
           <Text style={s.label}>Date</Text>
           <Text style={s.value}>
-            {new Date(item.inserted_at).toLocaleDateString("en-PH", {
+            {new Date(item.created_at).toLocaleDateString("en-PH", {
               month: "short",
               day: "numeric",
               year: "numeric",
@@ -203,7 +226,7 @@ function TxRow({ item }: { item: Tx }) {
         <View style={[s.col, { alignItems: "flex-end", flex: 0.7 }]}>
           <Text style={s.label}>Amount</Text>
           <Text style={[s.value, { fontWeight: "900" }]}>
-            {peso(item.price || item.walkin_payment || 0)}
+            {peso(item.price ?? item.walkin_payment ?? 0)}
           </Text>
         </View>
       </View>
@@ -264,7 +287,7 @@ const s = StyleSheet.create({
   rowBody: { flexDirection: "row", alignItems: "center", marginTop: 8 },
   col: { flex: 1 },
   label: { fontSize: 12, color: COLORS.muted },
-  value: { fontSize: 14, color: COLORS.text, fontWeight: "700", marginTop: 2 },
+  value: { fontSize: 12, color: COLORS.text, fontWeight: "700", marginTop: 2 },
   empty: { padding: 24, alignItems: "center" },
   emptyTxt: { color: COLORS.muted },
   chip: {
